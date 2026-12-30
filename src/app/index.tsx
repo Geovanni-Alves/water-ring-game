@@ -112,8 +112,8 @@ const RING_COLORS = ["#FF5252", "#FFCA28", "#66BB6A", "#AB47BC", "#FF8A65"];
 const RING_RADIUS = 15;
 
 // Física das argolas
-const RING_GRAVITY = 0.22;
-const RING_DRAG = 0.985;
+const RING_GRAVITY = 0.12;
+const RING_DRAG = 0.95;
 const RING_BOUNCE = 0.35;
 const RING_MAX_SPEED = 5;
 
@@ -121,6 +121,7 @@ const RING_SPIN_DRAG = 0.94;
 const RING_MAX_SPIN = 0.12;
 const RING_SPIN_FROM_JET = 0.035;
 const RING_SPIN_STOP = 0.002;
+const RING_SPIN_FROM_TILT = 0.5; // how much phone movement flips the rings
 
 const BUBBLE_RISE_SPEED = 0.65;
 const BUBBLE_DRAG = 0.97;
@@ -308,6 +309,9 @@ function updateRings(
   gy: number,
   width: number,
   height: number,
+  time: number,
+  tiltVx: number,
+  tiltVy: number,
 ) {
   const margin = 8;
   const minX = margin;
@@ -327,6 +331,19 @@ function updateRings(
     // Resistência da água nos dois eixos
     ring.angularVelocity *= RING_SPIN_DRAG;
     ring.angularVelocityX *= RING_SPIN_DRAG;
+
+    // Phone movement stirs the water and flips the rings
+    const agitation = Math.hypot(tiltVx, tiltVy);
+
+    if (agitation > 0.002) {
+      const side = ring.id % 2 === 0 ? 1 : -1;
+
+      // Spin on the flat plane, direction depends on the tilt
+      ring.angularVelocity += tiltVx * RING_SPIN_FROM_TILT * side;
+
+      // Flip forward/backward, stronger with bigger movement
+      ring.angularVelocityX += agitation * RING_SPIN_FROM_TILT * 0.8;
+    }
 
     // Para completamente quando a rotação
     // fica muito pequena
@@ -387,6 +404,19 @@ function updateRings(
 
     // A velocidade lateral influencia a rotação
 
+    // When the ring is almost still, ease it into a flat resting pose
+    const restSpeed = Math.hypot(ring.vx, ring.vy);
+
+    if (restSpeed < 0.6 && agitation < 0.004) {
+      // Nearest "flat" angle (cos = 0) and nearest horizontal angle
+      const flatX =
+        Math.round((ring.angleX - Math.PI / 2) / Math.PI) * Math.PI +
+        Math.PI / 2;
+      const flatZ = Math.round(ring.angle / Math.PI) * Math.PI;
+
+      ring.angleX += (flatX - ring.angleX) * 0.08;
+      ring.angle += (flatZ - ring.angle) * 0.08;
+    }
     // Limita a velocidade
     const speed = Math.hypot(ring.vx, ring.vy);
 
@@ -778,8 +808,16 @@ export default function WaterGame() {
           rightPressed.current,
         );
 
-        // Continua calculando gravidade e colisões
-        updateRings(ringsRef.current, g.x, g.y, size.width, size.height);
+        updateRings(
+          ringsRef.current,
+          g.x,
+          g.y,
+          size.width,
+          size.height,
+          wavePhase.current,
+          v.x,
+          v.y,
+        );
 
         setRings(ringsRef.current.map((ring) => ({ ...ring })));
       }
@@ -933,65 +971,57 @@ export default function WaterGame() {
             </React.Fragment>
           ))}
 
-          {/* Argolas com rotação 360° simulada */}
+          {/* Rings: flat when resting, face-on when tumbling */}
           {rings.map((ring) => {
-            const angle = ring.angle;
-            const cosine = Math.cos(angle);
-
-            const widthScale = Math.max(0.1, Math.abs(Math.cos(ring.angle)));
-
-            const heightScale = Math.max(0.1, Math.abs(Math.cos(ring.angleX)));
-
-            // Frente ou verso
-            const isFront = cosine >= 0;
-
-            // Espessura visual da argola
+            // 1 = seen face-on, 0.45 = lying flat
+            const tilt = Math.max(0.45, Math.abs(Math.cos(ring.angleX)));
+            const rx = ring.radius;
+            const ry = ring.radius * tilt;
+            const rotation = (ring.angle * 180) / Math.PI;
+            const origin = `${ring.x}, ${ring.y}`;
             const ringWidth = 7;
 
             return (
               <React.Fragment key={ring.id}>
-                {/* Sombra do plástico */}
+                {/* Contact shadow on the floor */}
                 <Ellipse
-                  cx={ring.x + 1}
-                  cy={ring.y + 1}
-                  rx={ring.radius * widthScale}
-                  ry={ring.radius * heightScale}
+                  cx={ring.x}
+                  cy={ring.y + 4}
+                  rx={rx}
+                  ry={ry}
+                  rotation={rotation}
+                  origin={origin}
                   fill="none"
-                  stroke="#16435B"
-                  strokeWidth={ringWidth + 2}
-                  opacity={0.35}
+                  stroke="#0B3550"
+                  strokeWidth={ringWidth}
+                  opacity={0.3}
                 />
 
-                {/* Corpo colorido */}
+                {/* Colored plastic body */}
                 <Ellipse
                   cx={ring.x}
                   cy={ring.y}
-                  rx={ring.radius * widthScale}
-                  ry={ring.radius * heightScale}
+                  rx={rx}
+                  ry={ry}
+                  rotation={rotation}
+                  origin={origin}
                   fill="none"
                   stroke={ring.color}
                   strokeWidth={ringWidth}
                 />
 
-                {/* Reflexo que muda entre frente e verso */}
+                {/* Shine on top of the plastic */}
                 <Ellipse
                   cx={ring.x}
-                  cy={ring.y}
-                  rx={ring.radius * widthScale}
-                  ry={ring.radius * heightScale}
+                  cy={ring.y - 1.5}
+                  rx={rx}
+                  ry={ry}
+                  rotation={rotation}
+                  origin={origin}
                   fill="none"
-                  stroke={isFront ? "#FFFFFF" : "#203D52"}
+                  stroke="#FFFFFF"
                   strokeWidth={2}
-                  opacity={isFront ? 0.75 : 0.4}
-                />
-
-                {/* Marca para visualizar os dois eixos */}
-                <Circle
-                  cx={ring.x + Math.cos(ring.angle) * ring.radius * 0.7}
-                  cy={ring.y - Math.cos(ring.angleX) * ring.radius * 0.45}
-                  r={2.8}
-                  fill="#FFFFFF"
-                  opacity={isFront ? 0.95 : 0.25}
+                  opacity={0.5}
                 />
               </React.Fragment>
             );
